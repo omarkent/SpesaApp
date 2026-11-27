@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.Base64;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -26,11 +29,14 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
 public class MainActivity extends Activity {
     private static final int PHOTO_CAMERA = 101;
     private static final int PHOTO_GALLERY = 102;
+    private static final int CARD_GALLERY = 103;
     private WebView webView;
     private Uri cameraPhotoUri;
     private File cameraPhotoFile;
@@ -80,6 +86,11 @@ public class MainActivity extends Activity {
         public void pickImage() {
             runOnUiThread(() -> openGallery());
         }
+
+        @JavascriptInterface
+        public void pickCard() {
+            runOnUiThread(() -> openCardGallery());
+        }
     }
 
     private void openCamera() {
@@ -112,9 +123,72 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openCardGallery() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, CARD_GALLERY);
+        } catch (Exception error) {
+            reportCardResult("", "Impossibile aprire la galleria.");
+        }
+    }
+
+    private void reportCardResult(String image, String error) {
+        callJavaScript("window.spesaCardResult(" + JSONObject.quote(image) + ","
+                + JSONObject.quote(error) + ");");
+    }
+
+    private void importCardImage(Uri uri) {
+        new Thread(() -> {
+            Bitmap bitmap = null;
+            try {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    BitmapFactory.decodeStream(input, null, opts);
+                }
+                if (opts.outWidth <= 0 || opts.outHeight <= 0) throw new IOException("Immagine non valida");
+                opts.inSampleSize = 1;
+                while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 3500) {
+                    opts.inSampleSize *= 2;
+                }
+                opts.inJustDecodeBounds = false;
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    bitmap = BitmapFactory.decodeStream(input, null, opts);
+                }
+                if (bitmap == null) throw new IOException("Immagine non leggibile");
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
+                String mime = "image/png";
+                if (output.size() > 900000) {
+                    output.reset();
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 96, output);
+                    mime = "image/jpeg";
+                }
+                reportCardResult("data:" + mime + ";base64,"
+                        + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP), "");
+            } catch (Exception error) {
+                reportCardResult("", "Impossibile importare la tessera: " + error.getMessage());
+            } finally {
+                if (bitmap != null) bitmap.recycle();
+            }
+        }).start();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == CARD_GALLERY) {
+            Uri selected = data != null ? data.getData() : null;
+            if (resultCode != RESULT_OK || selected == null) {
+                reportCardResult("", "Operazione annullata.");
+            } else {
+                importCardImage(selected);
+            }
+            return;
+        }
         if (requestCode != PHOTO_CAMERA && requestCode != PHOTO_GALLERY) return;
         if (resultCode != RESULT_OK) {
             reportPhotoResult("", "Operazione annullata.");

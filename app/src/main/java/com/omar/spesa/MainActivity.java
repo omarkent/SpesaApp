@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
+import java.util.ArrayList;
 import android.view.Gravity;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -37,6 +39,7 @@ public class MainActivity extends Activity {
     private static final int PHOTO_CAMERA = 101;
     private static final int PHOTO_GALLERY = 102;
     private static final int CARD_GALLERY = 103;
+    private static final int VOICE_INPUT = 104;
     private WebView webView;
     private Uri cameraPhotoUri;
     private File cameraPhotoFile;
@@ -91,6 +94,29 @@ public class MainActivity extends Activity {
         public void pickCard() {
             runOnUiThread(() -> openCardGallery());
         }
+
+        @JavascriptInterface
+        public void dictateProducts() {
+            runOnUiThread(() -> openVoiceInput());
+        }
+    }
+
+    private void openVoiceInput() {
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT");
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Detta i prodotti da aggiungere");
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            startActivityForResult(intent, VOICE_INPUT);
+        } catch (Exception error) {
+            reportVoiceResult("", "Dettatura non disponibile. Verifica che il servizio di riconoscimento vocale Android sia attivo.");
+        }
+    }
+
+    private void reportVoiceResult(String text, String error) {
+        callJavaScript("if(window.spesaVoiceResult) window.spesaVoiceResult("
+                + JSONObject.quote(text) + "," + JSONObject.quote(error) + ");");
     }
 
     private void openCamera() {
@@ -180,6 +206,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == VOICE_INPUT) {
+            if (resultCode != RESULT_OK || data == null) {
+                reportVoiceResult("", "Dettatura annullata.");
+            } else {
+                ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (results == null || results.isEmpty() || results.get(0) == null) {
+                    reportVoiceResult("", "Nessun prodotto riconosciuto.");
+                } else {
+                    reportVoiceResult(results.get(0), "");
+                }
+            }
+            return;
+        }
         if (requestCode == CARD_GALLERY) {
             Uri selected = data != null ? data.getData() : null;
             if (resultCode != RESULT_OK || selected == null) {
